@@ -1,3 +1,5 @@
+use balls::run;
+
 fn main() {
-    println!("Hello, world!");
+    run().unwrap();
 }

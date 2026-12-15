@@ -3,4 +3,39 @@ name = "balls"
 version = "0.1.0"
 edition = "2024"
 
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "balls"
+path = "src/main.rs"
+
+[profile.release]
+strip = true
+
 [dependencies]
+anyhow = "1.0"
+bytemuck = { version = "1.24", features = [ "derive" ] }
+cgmath = "0.18"
+env_logger = "0.10"
+log = "0.4"
+pollster = "0.3"
+wgpu = "31.0"
+winit = { version = "0.30", features = ["android-native-activity"] }
+
+[dependencies.image]
+version = "0.24"
+default-features = false
+features = ["png", "jpeg"]
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+console_error_panic_hook = "0.1.6"
+console_log = "1.0"
+wgpu = { version= "31.0", features = ["webgl"]}
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4.30"
+web-sys = { version = "0.3.69", features = [
+    "Document",
+    "Window",
+    "Element",
+]}
