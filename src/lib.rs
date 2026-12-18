@@ -1,3 +1,6 @@
+mod egui_tools;
+
+use crate::egui_tools::EguiRenderer;
 use std::{iter, sync::Arc};
 
 use egui_wgpu::wgpu::util::DeviceExt;
