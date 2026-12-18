@@ -1,6 +1,7 @@
 use std::{iter, sync::Arc};
 
-use wgpu::util::DeviceExt;
+use egui_wgpu::wgpu::util::DeviceExt;
+use egui_wgpu::{wgpu};
 use winit::{
     application::ApplicationHandler,
     event::*,
@@ -88,10 +89,7 @@ impl State {
         // The instance is a handle to our GPU
         // BackendBit::PRIMARY => Vulkan + Metal + DX12 + Browser WebGPU
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-            #[cfg(not(target_arch = "wasm32"))]
             backends: wgpu::Backends::PRIMARY,
-            #[cfg(target_arch = "wasm32")]
-            backends: wgpu::Backends::GL,
             flags: Default::default(),
             memory_budget_thresholds: Default::default(),
             backend_options: Default::default(),
@@ -127,7 +125,6 @@ impl State {
                 },
                 memory_hints: Default::default(),
                 trace: wgpu::Trace::Off, // Trace path
-                default_queue: wgpu::QueueDescriptor::default(),
             })
             .await?;
 
@@ -139,7 +136,7 @@ impl State {
             .formats
             .iter()
             .copied()
-            .find(|f| f.has_srgb_suffix())
+            .find(|f| f.is_srgb())
             .unwrap_or(surface_caps.formats[0]);
         let config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
