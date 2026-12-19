@@ -3,6 +3,7 @@ mod egui_tools;
 use crate::egui_tools::EguiRenderer;
 use std::{iter, sync::Arc};
 
+use egui_wgpu::wgpu::naga::back::spv::Capability::StencilExportEXT;
 use egui_wgpu::wgpu::util::DeviceExt;
 use egui_wgpu::{wgpu};
 use winit::{
@@ -12,6 +13,8 @@ use winit::{
     keyboard::{KeyCode, PhysicalKey},
     window::Window,
 };
+
+use web_time::{Instant};
 
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen::prelude::*;
@@ -84,6 +87,11 @@ pub struct State {
     window: Arc<Window>,
     scale_factor: f32,
     egui_renderer: EguiRenderer,
+    last_frame_time: Instant,
+    delta_time: f64,
+    avg_delta_time: f64,
+    display_delta_time: f64,
+    display_delta_time_update: f64,
 }
 
 impl State {
@@ -243,6 +251,11 @@ impl State {
             window,
             egui_renderer,
             scale_factor,
+            last_frame_time: Instant::now(),
+            delta_time: 1f64 / 60f64,
+            avg_delta_time: 1f64 / 60f64,
+            display_delta_time: 1f64 / 60f64,
+            display_delta_time_update: 0f64,
         })
     }
 
@@ -341,7 +354,7 @@ impl State {
         {
             self.egui_renderer.begin_frame(&self.window);
 
-            egui::Window::new("winit + egui + wgpu says hello!")
+            egui::Window::new("Settings")
                 .resizable(true)
                 .vscroll(true)
                 .default_open(false)
@@ -351,6 +364,9 @@ impl State {
                     if ui.button("Button!").clicked() {
                         println!("boom!")
                     }
+
+                    ui.label(format!("Frame time: {:.0} ms", self.display_delta_time * 1000f64));
+                    ui.label(format!("FPS: {:.0}", 1f64 / self.display_delta_time));
 
                     ui.separator();
                     ui.horizontal(|ui| {
@@ -477,6 +493,18 @@ impl ApplicationHandler<State> for App {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(size) => state.resize(size.width, size.height),
             WindowEvent::RedrawRequested => {
+                let now = Instant::now();
+                let prev_delta_time = state.delta_time;
+                state.delta_time = (now - state.last_frame_time).as_secs_f64();
+                state.avg_delta_time = (state.avg_delta_time + prev_delta_time + state.delta_time) / 3f64;
+                state.last_frame_time = now;
+
+                state.display_delta_time_update += state.delta_time;
+                if state.display_delta_time_update > 0.5f64 {
+                    state.display_delta_time = state.avg_delta_time;
+                    state.display_delta_time_update -= 0.5f64;
+                }
+
                 state.update();
                 match state.render() {
                     Ok(_) => {}
