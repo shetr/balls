@@ -78,11 +78,12 @@ pub struct State {
     config: wgpu::SurfaceConfiguration,
     is_surface_configured: bool,
     render_pipeline: wgpu::RenderPipeline,
-    // NEW!
     vertex_buffer: wgpu::Buffer,
     index_buffer: wgpu::Buffer,
     num_indices: u32,
     window: Arc<Window>,
+    scale_factor: f32,
+    egui_renderer: EguiRenderer,
 }
 
 impl State {
@@ -225,6 +226,10 @@ impl State {
         });
         let num_indices = INDICES.len() as u32;
 
+        let egui_renderer = EguiRenderer::new(&device, config.format, None, 1, &window);
+
+        let scale_factor = 1.0;
+
         Ok(Self {
             surface,
             device,
@@ -236,6 +241,8 @@ impl State {
             index_buffer,
             num_indices,
             window,
+            egui_renderer,
+            scale_factor,
         })
     }
 
@@ -323,6 +330,51 @@ impl State {
             render_pass.set_vertex_buffer(0, self.vertex_buffer.slice(..));
             render_pass.set_index_buffer(self.index_buffer.slice(..), wgpu::IndexFormat::Uint16);
             render_pass.draw_indexed(0..self.num_indices, 0, 0..1);
+        }
+
+        let screen_descriptor = egui_wgpu::ScreenDescriptor {
+            size_in_pixels: [self.config.width, self.config.height],
+            pixels_per_point: self.window.scale_factor() as f32
+                * self.scale_factor,
+        };
+
+        {
+            self.egui_renderer.begin_frame(&self.window);
+
+            egui::Window::new("winit + egui + wgpu says hello!")
+                .resizable(true)
+                .vscroll(true)
+                .default_open(false)
+                .show(self.egui_renderer.context(), |ui| {
+                    ui.label("Label!");
+
+                    if ui.button("Button!").clicked() {
+                        println!("boom!")
+                    }
+
+                    ui.separator();
+                    ui.horizontal(|ui| {
+                        ui.label(format!(
+                            "Pixels per point: {}",
+                            self.egui_renderer.context().pixels_per_point()
+                        ));
+                        if ui.button("-").clicked() {
+                            self.scale_factor = (self.scale_factor - 0.1).max(0.3);
+                        }
+                        if ui.button("+").clicked() {
+                            self.scale_factor = (self.scale_factor + 0.1).min(3.0);
+                        }
+                    });
+                });
+
+            self.egui_renderer.end_frame_and_draw(
+                &self.device,
+                &self.queue,
+                &mut encoder,
+                &self.window,
+                &view,
+                screen_descriptor,
+            );
         }
 
         self.queue.submit(iter::once(encoder.finish()));
@@ -417,6 +469,9 @@ impl ApplicationHandler<State> for App {
             Some(canvas) => canvas,
             None => return,
         };
+
+        // let egui render to process the event first
+        state.egui_renderer.handle_input(&state.window, &event);
 
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),

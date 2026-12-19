@@ -91,9 +91,11 @@ impl EguiRenderer {
             .state
             .egui_ctx()
             .tessellate(full_output.shapes, self.state.egui_ctx().pixels_per_point());
-        for (id, image_delta) in &full_output.textures_delta.set {
-            self.renderer
-                .update_texture(device, queue, *id, &image_delta[0]);
+        let mut textures_delta = full_output.textures_delta;
+        for (id, image_deltas) in textures_delta.set.drain() {
+            for image_delta in &image_deltas {
+                self.renderer.update_texture(device, queue, id, image_delta);
+            }
         }
         self.renderer
             .update_buffers(device, queue, encoder, &tris, &screen_descriptor);
@@ -116,8 +118,8 @@ impl EguiRenderer {
 
         self.renderer
             .render(&mut rpass.forget_lifetime(), &tris, &screen_descriptor);
-        for x in &full_output.textures_delta.free {
-            self.renderer.free_texture(x)
+        for x in textures_delta.free.drain() {
+            self.renderer.free_texture(&x)
         }
 
         self.frame_started = false;
