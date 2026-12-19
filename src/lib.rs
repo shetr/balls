@@ -3,6 +3,7 @@ mod egui_tools;
 use crate::egui_tools::EguiRenderer;
 use std::{iter, sync::Arc};
 
+use cgmath::num_traits::ToPrimitive;
 use egui_wgpu::wgpu::naga::back::spv::Capability::StencilExportEXT;
 use egui_wgpu::wgpu::util::DeviceExt;
 use egui_wgpu::{wgpu};
@@ -74,6 +75,12 @@ const VERTICES: &[Vertex] = &[
 
 const INDICES: &[u16] = &[0, 1, 4, 1, 2, 4, 2, 3, 4, /* padding */ 0];
 
+pub struct Ball {
+    position: cgmath::Point2<f32>,
+    velocity: cgmath::Point2<f32>,
+    size: f32,
+}
+
 pub struct State {
     surface: wgpu::Surface<'static>,
     device: wgpu::Device,
@@ -92,6 +99,7 @@ pub struct State {
     avg_delta_time: f64,
     display_delta_time: f64,
     display_delta_time_update: f64,
+    balls: Vec<Ball>,
 }
 
 impl State {
@@ -225,7 +233,7 @@ impl State {
         let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("Vertex Buffer"),
             contents: bytemuck::cast_slice(VERTICES),
-            usage: wgpu::BufferUsages::VERTEX,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
         });
         let index_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("Index Buffer"),
@@ -256,6 +264,7 @@ impl State {
             avg_delta_time: 1f64 / 60f64,
             display_delta_time: 1f64 / 60f64,
             display_delta_time_update: 0f64,
+            balls: Vec::new(),
         })
     }
 
@@ -268,7 +277,14 @@ impl State {
         }
     }
 
-    fn update(&mut self) {}
+    fn update(&mut self) {
+        let mut new_vertices = VERTICES.to_vec();
+        for vertex in &mut new_vertices {
+            vertex.position[0] *= self.display_delta_time_update.cos() as f32;
+            vertex.position[1] *= self.display_delta_time_update.sin() as f32;
+        }
+        self.queue.write_buffer(&self.vertex_buffer, 0, bytemuck::cast_slice(&new_vertices));
+    }
 
     fn handle_key(&mut self, event_loop: &ActiveEventLoop, key: KeyCode, pressed: bool) {
         match (key, pressed) {
