@@ -1,12 +1,15 @@
 mod egui_tools;
 
 use crate::egui_tools::EguiRenderer;
+use std::num;
 use std::{iter, sync::Arc};
 
 use cgmath::num_traits::ToPrimitive;
+use egui::Shape::LineSegment;
 use egui_wgpu::wgpu::naga::back::spv::Capability::StencilExportEXT;
 use egui_wgpu::wgpu::util::DeviceExt;
 use egui_wgpu::{wgpu};
+use winit::keyboard::NamedKey::New;
 use winit::{
     application::ApplicationHandler,
     event::*,
@@ -22,58 +25,50 @@ use wasm_bindgen::prelude::*;
 #[cfg(target_arch = "wasm32")]
 use winit::platform::web::EventLoopExtWebSys;
 
-#[repr(C)]
-#[derive(Copy, Clone, Debug, bytemuck::Pod, bytemuck::Zeroable)]
-struct Vertex {
-    position: [f32; 3],
-    color: [f32; 3],
+struct Geometry {
+    verticies: Vec<[f32; 2]>,
+    indicies: Vec<u32>,
 }
 
-impl Vertex {
-    fn desc() -> wgpu::VertexBufferLayout<'static> {
+impl Geometry {
+    fn vertex_desc() -> wgpu::VertexBufferLayout<'static> {
         wgpu::VertexBufferLayout {
-            array_stride: std::mem::size_of::<Vertex>() as wgpu::BufferAddress,
+            array_stride: std::mem::size_of::<[f32; 2]>() as wgpu::BufferAddress,
             step_mode: wgpu::VertexStepMode::Vertex,
             attributes: &[
                 wgpu::VertexAttribute {
                     offset: 0,
                     shader_location: 0,
-                    format: wgpu::VertexFormat::Float32x3,
-                },
-                wgpu::VertexAttribute {
-                    offset: std::mem::size_of::<[f32; 3]>() as wgpu::BufferAddress,
-                    shader_location: 1,
-                    format: wgpu::VertexFormat::Float32x3,
+                    format: wgpu::VertexFormat::Float32x2,
                 },
             ],
         }
     }
 }
 
-const VERTICES: &[Vertex] = &[
-    Vertex {
-        position: [-0.0868241, 0.49240386, 0.0],
-        color: [0.5, 0.0, 0.5],
-    }, // A
-    Vertex {
-        position: [-0.49513406, 0.06958647, 0.0],
-        color: [0.5, 0.0, 0.5],
-    }, // B
-    Vertex {
-        position: [-0.21918549, -0.44939706, 0.0],
-        color: [0.5, 0.0, 0.5],
-    }, // C
-    Vertex {
-        position: [0.35966998, -0.3473291, 0.0],
-        color: [0.5, 0.0, 0.5],
-    }, // D
-    Vertex {
-        position: [0.44147372, 0.2347359, 0.0],
-        color: [0.5, 0.0, 0.5],
-    }, // E
-];
+fn gen_circle_geometry(num_segments: usize) -> Geometry {
+    let num_segments = num_segments.max(3);
+    let vertex_count = num_segments + 1;
+    let index_count = 3 * num_segments;
+    let mut verticies: Vec<[f32; 2]> = Vec::with_capacity(vertex_count);
+    let mut indicies: Vec<u32> = Vec::with_capacity(index_count);
 
-const INDICES: &[u16] = &[0, 1, 4, 1, 2, 4, 2, 3, 4, /* padding */ 0];
+    let i_center = 0u32;
+    verticies.push([0.0, 0.0]);
+    for segment in 0..num_segments {
+        let t = segment as f32 / num_segments as f32;
+        let angle = t * std::f32::consts::TAU;
+        verticies.push([angle.cos(), angle.sin()]);
+
+        let i_current = (segment + 1) as u32;
+        let i_next = ((segment + 1) % num_segments + 1) as u32;
+        indicies.push(i_center);
+        indicies.push(i_current);
+        indicies.push(i_next);
+    }
+
+    Geometry { verticies, indicies }
+}
 
 pub struct Ball {
     position: cgmath::Point2<f32>,
@@ -188,7 +183,7 @@ impl State {
             vertex: wgpu::VertexState {
                 module: &shader,
                 entry_point: Some("vs_main"),
-                buffers: &[Some(Vertex::desc())],
+                buffers: &[Some(Geometry::vertex_desc())],
                 compilation_options: Default::default(),
             },
             fragment: Some(wgpu::FragmentState {
@@ -230,17 +225,19 @@ impl State {
             cache: None,
         });
 
+        let circle_geometry = gen_circle_geometry(30);
+
         let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("Vertex Buffer"),
-            contents: bytemuck::cast_slice(VERTICES),
+            contents: bytemuck::cast_slice(&circle_geometry.verticies),
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
         });
         let index_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("Index Buffer"),
-            contents: bytemuck::cast_slice(INDICES),
+            contents: bytemuck::cast_slice(&circle_geometry.indicies),
             usage: wgpu::BufferUsages::INDEX,
         });
-        let num_indices = INDICES.len() as u32;
+        let num_indices = circle_geometry.indicies.len() as u32;
 
         let egui_renderer = EguiRenderer::new(&device, config.format, None, 1, &window);
 
@@ -278,12 +275,12 @@ impl State {
     }
 
     fn update(&mut self) {
-        let mut new_vertices = VERTICES.to_vec();
-        for vertex in &mut new_vertices {
-            vertex.position[0] *= self.display_delta_time_update.cos() as f32;
-            vertex.position[1] *= self.display_delta_time_update.sin() as f32;
-        }
-        self.queue.write_buffer(&self.vertex_buffer, 0, bytemuck::cast_slice(&new_vertices));
+        //let mut new_vertices = VERTICES.to_vec();
+        //for vertex in &mut new_vertices {
+        //    vertex.position[0] *= self.display_delta_time_update.cos() as f32;
+        //    vertex.position[1] *= self.display_delta_time_update.sin() as f32;
+        //}
+        //self.queue.write_buffer(&self.vertex_buffer, 0, bytemuck::cast_slice(&new_vertices));
     }
 
     fn handle_key(&mut self, event_loop: &ActiveEventLoop, key: KeyCode, pressed: bool) {
@@ -357,7 +354,7 @@ impl State {
 
             render_pass.set_pipeline(&self.render_pipeline);
             render_pass.set_vertex_buffer(0, self.vertex_buffer.slice(..));
-            render_pass.set_index_buffer(self.index_buffer.slice(..), wgpu::IndexFormat::Uint16);
+            render_pass.set_index_buffer(self.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
             render_pass.draw_indexed(0..self.num_indices, 0, 0..1);
         }
 
