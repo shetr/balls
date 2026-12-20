@@ -1,15 +1,12 @@
 mod egui_tools;
 
 use crate::egui_tools::EguiRenderer;
-use std::num;
 use std::{iter, sync::Arc};
 
-use cgmath::num_traits::ToPrimitive;
-use egui::Shape::LineSegment;
-use egui_wgpu::wgpu::naga::back::spv::Capability::StencilExportEXT;
+use cgmath::Point2;
+use cgmath::Point3;
 use egui_wgpu::wgpu::util::DeviceExt;
 use egui_wgpu::{wgpu};
-use winit::keyboard::NamedKey::New;
 use winit::{
     application::ApplicationHandler,
     event::*,
@@ -73,7 +70,53 @@ fn gen_circle_geometry(num_segments: usize) -> Geometry {
 pub struct Ball {
     position: cgmath::Point2<f32>,
     velocity: cgmath::Point2<f32>,
+    color: cgmath::Point3<f32>,
     size: f32,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
+struct BallInstance {
+    position: [f32; 2],
+    color: [f32; 3],
+    size: f32,
+}
+
+impl Ball {
+    fn to_instance(&self) -> BallInstance {
+        BallInstance {
+            position: [self.position.x, self.position.y],
+            color: [self.color.x, self.color.y, self.color.z],
+            size: self.size,
+        }
+    }
+}
+
+impl BallInstance {
+    fn desc() -> wgpu::VertexBufferLayout<'static> {
+        use std::mem;
+        wgpu::VertexBufferLayout {
+            array_stride: mem::size_of::<BallInstance>() as wgpu::BufferAddress,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &[
+                wgpu::VertexAttribute {
+                    offset: 0,
+                    shader_location: 1,
+                    format: wgpu::VertexFormat::Float32x2,
+                },
+                wgpu::VertexAttribute {
+                    offset: mem::size_of::<[f32; 2]>() as wgpu::BufferAddress,
+                    shader_location: 2,
+                    format: wgpu::VertexFormat::Float32x3,
+                },
+                wgpu::VertexAttribute {
+                    offset: mem::size_of::<[f32; 5]>() as wgpu::BufferAddress,
+                    shader_location: 3,
+                    format: wgpu::VertexFormat::Float32,
+                },
+            ],
+        }
+    }
 }
 
 pub struct State {
@@ -85,6 +128,7 @@ pub struct State {
     render_pipeline: wgpu::RenderPipeline,
     vertex_buffer: wgpu::Buffer,
     index_buffer: wgpu::Buffer,
+    instance_buffer: wgpu::Buffer,
     num_indices: u32,
     window: Arc<Window>,
     scale_factor: f32,
@@ -183,7 +227,7 @@ impl State {
             vertex: wgpu::VertexState {
                 module: &shader,
                 entry_point: Some("vs_main"),
-                buffers: &[Some(Geometry::vertex_desc())],
+                buffers: &[Some(Geometry::vertex_desc()), Some(BallInstance::desc())],
                 compilation_options: Default::default(),
             },
             fragment: Some(wgpu::FragmentState {
@@ -224,6 +268,26 @@ impl State {
             // Useful for optimizing shader compilation on Android
             cache: None,
         });
+        
+        let mut balls: Vec<Ball> = Vec::new();
+        balls.push(Ball {
+            position: Point2::new(0f32, 0f32),
+            velocity: Point2::new(0f32, 0f32),
+            color: Point3::new(1f32, 1f32, 1f32),
+            size: 0.1f32
+        });
+        balls.push(Ball {
+            position: Point2::new(0.1f32, 0.1f32),
+            velocity: Point2::new(0f32, 0f32),
+            color: Point3::new(1f32, 1f32, 1f32),
+            size: 0.1f32
+        });
+        balls.push(Ball {
+            position: Point2::new(0.1f32, -0.1f32),
+            velocity: Point2::new(0f32, 0f32),
+            color: Point3::new(1f32, 1f32, 1f32),
+            size: 0.1f32
+        });
 
         let circle_geometry = gen_circle_geometry(30);
 
@@ -243,6 +307,15 @@ impl State {
 
         let scale_factor = 1.0;
 
+        let instance_data = balls.iter().map(Ball::to_instance).collect::<Vec<_>>();
+        let instance_buffer = device.create_buffer_init(
+            &wgpu::util::BufferInitDescriptor {
+                label: Some("Instance Buffer"),
+                contents: bytemuck::cast_slice(&instance_data),
+                usage: wgpu::BufferUsages::VERTEX,
+            }
+        );
+
         Ok(Self {
             surface,
             device,
@@ -252,6 +325,7 @@ impl State {
             render_pipeline,
             vertex_buffer,
             index_buffer,
+            instance_buffer,
             num_indices,
             window,
             egui_renderer,
@@ -261,7 +335,7 @@ impl State {
             avg_delta_time: 1f64 / 60f64,
             display_delta_time: 1f64 / 60f64,
             display_delta_time_update: 0f64,
-            balls: Vec::new(),
+            balls,
         })
     }
 
@@ -354,8 +428,9 @@ impl State {
 
             render_pass.set_pipeline(&self.render_pipeline);
             render_pass.set_vertex_buffer(0, self.vertex_buffer.slice(..));
+            render_pass.set_vertex_buffer(1, self.instance_buffer.slice(..));
             render_pass.set_index_buffer(self.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
-            render_pass.draw_indexed(0..self.num_indices, 0, 0..1);
+            render_pass.draw_indexed(0..self.num_indices, 0, 0..self.balls.len() as _);
         }
 
         let screen_descriptor = egui_wgpu::ScreenDescriptor {
