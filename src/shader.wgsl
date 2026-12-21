@@ -7,7 +7,7 @@ struct VertexInput {
 struct BallInstance {
     @location(1) position: vec2<f32>,
     @location(2) color: vec3<f32>,
-    @location(3) size: f32,
+    @location(3) radius: f32,
 };
 
 struct VertexOutput {
@@ -15,12 +15,12 @@ struct VertexOutput {
     @location(0) color: vec3<f32>,
 };
 
-struct Uniforms {
-    width: u32,
-    height: u32,
+struct Bounds {
+    width: f32,
+    height: f32,
 }
 @group(0) @binding(0)
-var<uniform> uniforms: Uniforms;
+var<uniform> uniforms: Bounds;
 
 @vertex
 fn vs_main(
@@ -28,8 +28,8 @@ fn vs_main(
     instance: BallInstance,
 ) -> VertexOutput {
     var out: VertexOutput;
-    let position = model.position * instance.size + instance.position;
-    let normalized_position = position / vec2<f32>(f32(uniforms.width/2), f32(uniforms.height/2));
+    let position = model.position * instance.radius + instance.position;
+    let normalized_position = position / vec2<f32>(uniforms.width/2, uniforms.height/2);
     out.clip_position = vec4<f32>(normalized_position, 0.0, 1.0);
     out.color = instance.color;
     return out;

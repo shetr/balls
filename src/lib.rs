@@ -45,9 +45,34 @@ impl Geometry {
 
 #[repr(C)]
 #[derive(Debug, Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
-struct Uniforms {
-    width: u32,
-    height: u32,
+pub struct Bounds {
+    width: f32,
+    height: f32,
+}
+
+impl Bounds {
+    fn from_window_size(width: u32, height: u32) -> Bounds {
+        Bounds {
+            width: width as f32,
+            height: height as f32,
+        }
+    }
+
+    fn left_bound(&self) -> f32 {
+        -self.width / 2f32
+    }
+
+    fn right_bound(&self) -> f32 {
+        self.width / 2f32
+    }
+
+    fn top_bound(&self) -> f32 {
+        self.height / 2f32
+    }
+
+    fn bottom_bound(&self) -> f32 {
+        -self.height / 2f32
+    }
 }
 
 fn gen_circle_geometry(num_segments: usize) -> Geometry {
@@ -78,7 +103,7 @@ pub struct Ball {
     position: cgmath::Vector2<f32>,
     velocity: cgmath::Vector2<f32>,
     color: cgmath::Point3<f32>,
-    size: f32,
+    radius: f32,
 }
 
 #[repr(C)]
@@ -94,7 +119,7 @@ impl Ball {
         BallInstance {
             position: [self.position.x, self.position.y],
             color: [self.color.x, self.color.y, self.color.z],
-            size: self.size,
+            size: self.radius,
         }
     }
 }
@@ -136,8 +161,8 @@ pub struct State {
     vertex_buffer: wgpu::Buffer,
     index_buffer: wgpu::Buffer,
     instance_buffer: wgpu::Buffer,
-    uniforms_buffer: wgpu::Buffer,
-    uniforms_bind_group: wgpu::BindGroup,
+    bounds_buffer: wgpu::Buffer,
+    bounds_bind_group: wgpu::BindGroup,
     num_indices: u32,
     window: Arc<Window>,
     scale_factor: f32,
@@ -148,7 +173,7 @@ pub struct State {
     display_delta_time: f64,
     display_delta_time_update: f64,
     balls: Vec<Ball>,
-    uniforms: Uniforms,
+    bounds: Bounds,
 }
 
 impl State {
@@ -224,17 +249,17 @@ impl State {
             source: wgpu::ShaderSource::Wgsl(include_str!("shader.wgsl").into()),
         });
 
-        let uniforms = Uniforms { width: config.width, height: config.height };
+        let bounds = Bounds::from_window_size(config.width, config.height);
 
-        let uniforms_buffer = device.create_buffer_init(
+        let bounds_buffer = device.create_buffer_init(
             &wgpu::util::BufferInitDescriptor {
-                label: Some("Uniforms Buffer"),
-                contents: bytemuck::cast_slice(&[uniforms]),
+                label: Some("Bounds Buffer"),
+                contents: bytemuck::cast_slice(&[bounds]),
                 usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             }
         );
 
-        let uniforms_bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        let bounds_bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             entries: &[
                 wgpu::BindGroupLayoutEntry {
                     binding: 0,
@@ -247,25 +272,25 @@ impl State {
                     count: None,
                 }
             ],
-            label: Some("uniforms_bind_group_layout"),
+            label: Some("bounds_bind_group_layout"),
         });
 
-        let uniforms_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            layout: &uniforms_bind_group_layout,
+        let bounds_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            layout: &bounds_bind_group_layout,
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 0,
-                    resource: uniforms_buffer.as_entire_binding(),
+                    resource: bounds_buffer.as_entire_binding(),
                 }
             ],
-            label: Some("uniforms_bind_group"),
+            label: Some("bounds_bind_group"),
         });
 
         let render_pipeline_layout =
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("Render Pipeline Layout"),
                 bind_group_layouts: &[
-                    Some(&uniforms_bind_group_layout),
+                    Some(&bounds_bind_group_layout),
                 ],
                 immediate_size: 0,
             });
@@ -323,19 +348,19 @@ impl State {
             position: Vector2::new(0f32, 0f32),
             velocity: Vector2::new(0f32, -100f32),
             color: Point3::new(1f32, 1f32, 1f32),
-            size: 10f32
+            radius: 10f32
         });
         balls.push(Ball {
             position: Vector2::new(50f32, 0f32),
             velocity: Vector2::new(0f32, 0f32),
             color: Point3::new(1f32, 1f32, 1f32),
-            size: 10f32
+            radius: 10f32
         });
         balls.push(Ball {
             position: Vector2::new(-50f32, 0f32),
             velocity: Vector2::new(0f32, 0f32),
             color: Point3::new(1f32, 1f32, 1f32),
-            size: 10f32
+            radius: 10f32
         });
 
         let circle_geometry = gen_circle_geometry(30);
@@ -375,8 +400,8 @@ impl State {
             vertex_buffer,
             index_buffer,
             instance_buffer,
-            uniforms_buffer,
-            uniforms_bind_group,
+            bounds_buffer,
+            bounds_bind_group,
             num_indices,
             window,
             egui_renderer,
@@ -387,7 +412,7 @@ impl State {
             display_delta_time: 1f64 / 60f64,
             display_delta_time_update: 0f64,
             balls,
-            uniforms,
+            bounds,
         })
     }
 
@@ -397,18 +422,24 @@ impl State {
             self.config.height = height;
             self.surface.configure(&self.device, &self.config);
             self.is_surface_configured = true;
-            self.uniforms.width = width;
-            self.uniforms.height = height;
+            self.bounds = Bounds::from_window_size(width, height);
         }
     }
 
     fn update(&mut self) {
-        self.queue.write_buffer(&self.uniforms_buffer, 0, bytemuck::cast_slice(&[self.uniforms]));
         for ball in &mut self.balls {
             ball.position += ball.velocity * (self.delta_time as f32);
         }
+
+
+        for ball in &mut self.balls {
+            ball.position.x = ball.position.x.clamp(self.bounds.left_bound() + ball.radius, self.bounds.right_bound() - ball.radius);
+            ball.position.y = ball.position.y.clamp(self.bounds.bottom_bound() + ball.radius, self.bounds.top_bound() - ball.radius);
+        }
+
         let instance_data = self.balls.iter().map(Ball::to_instance).collect::<Vec<_>>();
         self.queue.write_buffer(&self.instance_buffer, 0, bytemuck::cast_slice(&instance_data));
+        self.queue.write_buffer(&self.bounds_buffer, 0, bytemuck::cast_slice(&[self.bounds]));
     }
 
     fn handle_key(&mut self, event_loop: &ActiveEventLoop, key: KeyCode, pressed: bool) {
@@ -481,7 +512,7 @@ impl State {
             });
 
             render_pass.set_pipeline(&self.render_pipeline);
-            render_pass.set_bind_group(0, &self.uniforms_bind_group, &[]);
+            render_pass.set_bind_group(0, &self.bounds_bind_group, &[]);
             render_pass.set_vertex_buffer(0, self.vertex_buffer.slice(..));
             render_pass.set_vertex_buffer(1, self.instance_buffer.slice(..));
             render_pass.set_index_buffer(self.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
