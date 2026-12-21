@@ -3,7 +3,7 @@ mod egui_tools;
 use crate::egui_tools::EguiRenderer;
 use std::{iter, sync::Arc};
 
-use cgmath::Point2;
+use cgmath::Vector2;
 use cgmath::Point3;
 use egui_wgpu::wgpu::util::DeviceExt;
 use egui_wgpu::{wgpu};
@@ -43,6 +43,13 @@ impl Geometry {
     }
 }
 
+#[repr(C)]
+#[derive(Debug, Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
+struct Uniforms {
+    width: u32,
+    height: u32,
+}
+
 fn gen_circle_geometry(num_segments: usize) -> Geometry {
     let num_segments = num_segments.max(3);
     let vertex_count = num_segments + 1;
@@ -68,8 +75,8 @@ fn gen_circle_geometry(num_segments: usize) -> Geometry {
 }
 
 pub struct Ball {
-    position: cgmath::Point2<f32>,
-    velocity: cgmath::Point2<f32>,
+    position: cgmath::Vector2<f32>,
+    velocity: cgmath::Vector2<f32>,
     color: cgmath::Point3<f32>,
     size: f32,
 }
@@ -129,6 +136,8 @@ pub struct State {
     vertex_buffer: wgpu::Buffer,
     index_buffer: wgpu::Buffer,
     instance_buffer: wgpu::Buffer,
+    uniforms_buffer: wgpu::Buffer,
+    uniforms_bind_group: wgpu::BindGroup,
     num_indices: u32,
     window: Arc<Window>,
     scale_factor: f32,
@@ -139,6 +148,7 @@ pub struct State {
     display_delta_time: f64,
     display_delta_time_update: f64,
     balls: Vec<Ball>,
+    uniforms: Uniforms,
 }
 
 impl State {
@@ -214,10 +224,49 @@ impl State {
             source: wgpu::ShaderSource::Wgsl(include_str!("shader.wgsl").into()),
         });
 
+        let uniforms = Uniforms { width: config.width, height: config.height };
+
+        let uniforms_buffer = device.create_buffer_init(
+            &wgpu::util::BufferInitDescriptor {
+                label: Some("Uniforms Buffer"),
+                contents: bytemuck::cast_slice(&[uniforms]),
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            }
+        );
+
+        let uniforms_bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                }
+            ],
+            label: Some("uniforms_bind_group_layout"),
+        });
+
+        let uniforms_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            layout: &uniforms_bind_group_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniforms_buffer.as_entire_binding(),
+                }
+            ],
+            label: Some("uniforms_bind_group"),
+        });
+
         let render_pipeline_layout =
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("Render Pipeline Layout"),
-                bind_group_layouts: &[],
+                bind_group_layouts: &[
+                    Some(&uniforms_bind_group_layout),
+                ],
                 immediate_size: 0,
             });
 
@@ -271,22 +320,22 @@ impl State {
         
         let mut balls: Vec<Ball> = Vec::new();
         balls.push(Ball {
-            position: Point2::new(0f32, 0f32),
-            velocity: Point2::new(0f32, 0f32),
+            position: Vector2::new(0f32, 0f32),
+            velocity: Vector2::new(0f32, -100f32),
             color: Point3::new(1f32, 1f32, 1f32),
-            size: 0.1f32
+            size: 10f32
         });
         balls.push(Ball {
-            position: Point2::new(0.1f32, 0.1f32),
-            velocity: Point2::new(0f32, 0f32),
+            position: Vector2::new(50f32, 0f32),
+            velocity: Vector2::new(0f32, 0f32),
             color: Point3::new(1f32, 1f32, 1f32),
-            size: 0.1f32
+            size: 10f32
         });
         balls.push(Ball {
-            position: Point2::new(0.1f32, -0.1f32),
-            velocity: Point2::new(0f32, 0f32),
+            position: Vector2::new(-50f32, 0f32),
+            velocity: Vector2::new(0f32, 0f32),
             color: Point3::new(1f32, 1f32, 1f32),
-            size: 0.1f32
+            size: 10f32
         });
 
         let circle_geometry = gen_circle_geometry(30);
@@ -312,7 +361,7 @@ impl State {
             &wgpu::util::BufferInitDescriptor {
                 label: Some("Instance Buffer"),
                 contents: bytemuck::cast_slice(&instance_data),
-                usage: wgpu::BufferUsages::VERTEX,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             }
         );
 
@@ -326,6 +375,8 @@ impl State {
             vertex_buffer,
             index_buffer,
             instance_buffer,
+            uniforms_buffer,
+            uniforms_bind_group,
             num_indices,
             window,
             egui_renderer,
@@ -336,6 +387,7 @@ impl State {
             display_delta_time: 1f64 / 60f64,
             display_delta_time_update: 0f64,
             balls,
+            uniforms,
         })
     }
 
@@ -345,16 +397,18 @@ impl State {
             self.config.height = height;
             self.surface.configure(&self.device, &self.config);
             self.is_surface_configured = true;
+            self.uniforms.width = width;
+            self.uniforms.height = height;
         }
     }
 
     fn update(&mut self) {
-        //let mut new_vertices = VERTICES.to_vec();
-        //for vertex in &mut new_vertices {
-        //    vertex.position[0] *= self.display_delta_time_update.cos() as f32;
-        //    vertex.position[1] *= self.display_delta_time_update.sin() as f32;
-        //}
-        //self.queue.write_buffer(&self.vertex_buffer, 0, bytemuck::cast_slice(&new_vertices));
+        self.queue.write_buffer(&self.uniforms_buffer, 0, bytemuck::cast_slice(&[self.uniforms]));
+        for ball in &mut self.balls {
+            ball.position += ball.velocity * (self.delta_time as f32);
+        }
+        let instance_data = self.balls.iter().map(Ball::to_instance).collect::<Vec<_>>();
+        self.queue.write_buffer(&self.instance_buffer, 0, bytemuck::cast_slice(&instance_data));
     }
 
     fn handle_key(&mut self, event_loop: &ActiveEventLoop, key: KeyCode, pressed: bool) {
@@ -427,6 +481,7 @@ impl State {
             });
 
             render_pass.set_pipeline(&self.render_pipeline);
+            render_pass.set_bind_group(0, &self.uniforms_bind_group, &[]);
             render_pass.set_vertex_buffer(0, self.vertex_buffer.slice(..));
             render_pass.set_vertex_buffer(1, self.instance_buffer.slice(..));
             render_pass.set_index_buffer(self.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
