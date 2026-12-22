@@ -7,6 +7,7 @@ use cgmath::Vector2;
 use cgmath::Point3;
 use egui_wgpu::wgpu::util::DeviceExt;
 use egui_wgpu::{wgpu};
+use winit::dpi::PhysicalPosition;
 use winit::{
     application::ApplicationHandler,
     event::*,
@@ -55,6 +56,15 @@ impl Bounds {
         Bounds {
             width: width as f32,
             height: height as f32,
+        }
+    }
+
+    fn window_to_world(&self, window_x: f64, window_y: f64) -> Vector2<f32> {
+        let half_width = self.width / 2f32;
+        let half_height = self.height / 2f32;
+        Vector2 { 
+            x: window_x as f32 - half_width, 
+            y: half_height - window_y as f32,
         }
     }
 
@@ -161,10 +171,12 @@ pub struct State {
     vertex_buffer: wgpu::Buffer,
     index_buffer: wgpu::Buffer,
     instance_buffer: wgpu::Buffer,
+    instance_buffer_capacity: usize,
     bounds_buffer: wgpu::Buffer,
     bounds_bind_group: wgpu::BindGroup,
     num_indices: u32,
     window: Arc<Window>,
+    cursor_pos: Option<PhysicalPosition<f64>>,
     scale_factor: f32,
     egui_renderer: EguiRenderer,
     last_frame_time: Instant,
@@ -382,13 +394,16 @@ impl State {
         let scale_factor = 1.0;
 
         let instance_data = balls.iter().map(Ball::to_instance).collect::<Vec<_>>();
-        let instance_buffer = device.create_buffer_init(
-            &wgpu::util::BufferInitDescriptor {
-                label: Some("Instance Buffer"),
-                contents: bytemuck::cast_slice(&instance_data),
-                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-            }
-        );
+        let instance_buffer_capacity = 1000usize;
+        let instance_buffer_size = (instance_buffer_capacity * std::mem::size_of::<BallInstance>()) as u64;
+
+        let instance_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Instance Buffer"),
+            size: instance_buffer_size,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        queue.write_buffer(&instance_buffer, 0, bytemuck::cast_slice(&instance_data));
 
         Ok(Self {
             surface,
@@ -400,10 +415,12 @@ impl State {
             vertex_buffer,
             index_buffer,
             instance_buffer,
+            instance_buffer_capacity,
             bounds_buffer,
             bounds_bind_group,
             num_indices,
             window,
+            cursor_pos: None,
             egui_renderer,
             scale_factor,
             last_frame_time: Instant::now(),
@@ -427,8 +444,11 @@ impl State {
     }
 
     fn update(&mut self) {
+        let delta_time = self.delta_time as f32;
+
         for ball in &mut self.balls {
-            ball.position += ball.velocity * (self.delta_time as f32);
+            ball.velocity += Vector2::new(0f32, -10f32) * delta_time;
+            ball.position += ball.velocity * delta_time;
         }
 
 
@@ -440,6 +460,23 @@ impl State {
         let instance_data = self.balls.iter().map(Ball::to_instance).collect::<Vec<_>>();
         self.queue.write_buffer(&self.instance_buffer, 0, bytemuck::cast_slice(&instance_data));
         self.queue.write_buffer(&self.bounds_buffer, 0, bytemuck::cast_slice(&[self.bounds]));
+    }
+
+    fn handle_mouse(&mut self, _event_loop: &ActiveEventLoop, button: MouseButton, state: ElementState) {
+        if let Some(pos) = self.cursor_pos {
+            match (button, state.is_pressed()) {
+                (MouseButton::Left, true) => {
+                    self.balls.push(Ball {
+                        position: self.bounds.window_to_world(pos.x, pos.y),
+                        velocity: Vector2::new(0f32, 0f32),
+                        color: Point3::new(1f32, 1f32, 1f32),
+                        radius: 10f32
+                    });
+                }
+                (MouseButton::Left, false) => {}
+                _ => {}
+            }
+        }
     }
 
     fn handle_key(&mut self, event_loop: &ActiveEventLoop, key: KeyCode, pressed: bool) {
@@ -655,32 +692,32 @@ impl ApplicationHandler<State> for App {
         _window_id: winit::window::WindowId,
         event: WindowEvent,
     ) {
-        let state = match &mut self.state {
+        let app_state = match &mut self.state {
             Some(canvas) => canvas,
             None => return,
         };
 
         // let egui render to process the event first
-        state.egui_renderer.handle_input(&state.window, &event);
+        app_state.egui_renderer.handle_input(&app_state.window, &event);
 
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
-            WindowEvent::Resized(size) => state.resize(size.width, size.height),
+            WindowEvent::Resized(size) => app_state.resize(size.width, size.height),
             WindowEvent::RedrawRequested => {
                 let now = Instant::now();
-                let prev_delta_time = state.delta_time;
-                state.delta_time = (now - state.last_frame_time).as_secs_f64();
-                state.avg_delta_time = (state.avg_delta_time + prev_delta_time + state.delta_time) / 3f64;
-                state.last_frame_time = now;
+                let prev_delta_time = app_state.delta_time;
+                app_state.delta_time = (now - app_state.last_frame_time).as_secs_f64();
+                app_state.avg_delta_time = (app_state.avg_delta_time + prev_delta_time + app_state.delta_time) / 3f64;
+                app_state.last_frame_time = now;
 
-                state.display_delta_time_update += state.delta_time;
-                if state.display_delta_time_update > 0.5f64 {
-                    state.display_delta_time = state.avg_delta_time;
-                    state.display_delta_time_update -= 0.5f64;
+                app_state.display_delta_time_update += app_state.delta_time;
+                if app_state.display_delta_time_update > 0.5f64 {
+                    app_state.display_delta_time = app_state.avg_delta_time;
+                    app_state.display_delta_time_update -= 0.5f64;
                 }
 
-                state.update();
-                match state.render() {
+                app_state.update();
+                match app_state.render() {
                     Ok(_) => {}
                     Err(e) => {
                         // Log the error and exit gracefully
@@ -689,10 +726,11 @@ impl ApplicationHandler<State> for App {
                     }
                 }
             }
-            WindowEvent::MouseInput { state, button, .. } => match (button, state.is_pressed()) {
-                (MouseButton::Left, true) => {}
-                (MouseButton::Left, false) => {}
-                _ => {}
+            WindowEvent::CursorMoved { position, .. } => {
+                app_state.cursor_pos = Some(position);
+            }
+            WindowEvent::MouseInput { state, button, .. } => {
+                app_state.handle_mouse(event_loop, button, state);
             },
             WindowEvent::KeyboardInput {
                 event:
@@ -702,7 +740,7 @@ impl ApplicationHandler<State> for App {
                         ..
                     },
                 ..
-            } => state.handle_key(event_loop, code, key_state.is_pressed()),
+            } => app_state.handle_key(event_loop, code, key_state.is_pressed()),
             _ => {}
         }
     }
