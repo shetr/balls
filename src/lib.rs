@@ -3,6 +3,7 @@ mod egui_tools;
 use crate::egui_tools::EguiRenderer;
 use std::{iter, sync::Arc};
 
+use cgmath::InnerSpace;
 use cgmath::Vector2;
 use cgmath::Point3;
 use egui_wgpu::wgpu::util::DeviceExt;
@@ -129,10 +130,54 @@ fn gen_circle_geometry(num_segments: usize) -> Geometry {
 }
 
 pub struct Ball {
-    position: cgmath::Vector2<f32>,
-    velocity: cgmath::Vector2<f32>,
-    color: cgmath::Point3<f32>,
+    position: Vector2<f32>,
+    position_old: Vector2<f32>,
+    velocity: Vector2<f32>,
+    acceleration: Vector2<f32>,
+    color: Point3<f32>,
     radius: f32,
+}
+
+pub struct Line {
+    point: Vector2<f32>,
+    dir: Vector2<f32>,
+}
+
+impl Line {
+    fn mirror(&self, point: Vector2<f32>) -> Vector2<f32> {
+        let relative = point - self.point;
+        let dir = self.dir.normalize();
+        let projected = relative.dot(dir) * dir;
+        let rejected = relative - projected;
+        return point - 2f32 * rejected;
+    }
+}
+
+impl Ball {
+    fn new(position: Vector2<f32>, color: Point3<f32>, radius: f32) -> Ball {
+        Ball {
+            position,
+            position_old: position,
+            velocity: Vector2::new(0f32, 0f32),
+            acceleration: Vector2::new(0f32, 0f32),
+            color,
+            radius,
+        }
+    }
+
+    fn to_instance(&self) -> BallInstance {
+        BallInstance {
+            position: [self.position.x, self.position.y],
+            color: [self.color.x, self.color.y, self.color.z],
+            size: self.radius,
+        }
+    }
+
+    fn mirror(&mut self, line: Line) {
+        self.position = line.mirror(self.position);
+        self.position_old = line.mirror(self.position_old);
+    }
+
 }
 
 #[repr(C)]
@@ -141,16 +186,6 @@ struct BallInstance {
     position: [f32; 2],
     color: [f32; 3],
     size: f32,
-}
-
-impl Ball {
-    fn to_instance(&self) -> BallInstance {
-        BallInstance {
-            position: [self.position.x, self.position.y],
-            color: [self.color.x, self.color.y, self.color.z],
-            size: self.radius,
-        }
-    }
 }
 
 impl BallInstance {
@@ -180,6 +215,12 @@ impl BallInstance {
     }
 }
 
+#[derive(PartialEq, Clone, Copy, Debug)]
+pub enum IntegrationType {
+    Euler,
+    Verlet
+}
+
 pub struct State {
     surface: wgpu::Surface<'static>,
     device: wgpu::Device,
@@ -205,6 +246,8 @@ pub struct State {
     display_delta_time_update: f64,
     balls: Vec<Ball>,
     bounds: Bounds,
+    integration_type: IntegrationType,
+    use_gravity: bool,
 }
 
 impl State {
@@ -374,25 +417,7 @@ impl State {
             cache: None,
         });
         
-        let mut balls: Vec<Ball> = Vec::new();
-        balls.push(Ball {
-            position: Vector2::new(0f32, 0f32),
-            velocity: Vector2::new(0f32, 0f32),
-            color: Point3::new(1f32, 1f32, 1f32),
-            radius: 1f32
-        });
-        balls.push(Ball {
-            position: Vector2::new(10f32, 0f32),
-            velocity: Vector2::new(0f32, 0f32),
-            color: Point3::new(1f32, 1f32, 1f32),
-            radius: 1f32
-        });
-        balls.push(Ball {
-            position: Vector2::new(-10f32, 0f32),
-            velocity: Vector2::new(0f32, 0f32),
-            color: Point3::new(1f32, 1f32, 1f32),
-            radius: 1f32
-        });
+        let balls: Vec<Ball> = Vec::new();
 
         let circle_geometry = gen_circle_geometry(30);
 
@@ -449,6 +474,8 @@ impl State {
             display_delta_time_update: 0f64,
             balls,
             bounds,
+            integration_type: IntegrationType::Verlet,
+            use_gravity: true,
         })
     }
 
@@ -465,15 +492,56 @@ impl State {
     fn update(&mut self) {
         let delta_time = self.delta_time as f32;
 
-        for ball in &mut self.balls {
-            ball.velocity += Vector2::new(0f32, -10f32) * delta_time;
-            ball.position += ball.velocity * delta_time;
+        let gravity = Vector2::new(0f32, -10f32);
+
+        if self.use_gravity {
+            for ball in &mut self.balls {
+                ball.acceleration += gravity;
+            }
         }
 
+        for i in 0..self.balls.len() {
+            for j in 0..i {
+                let j_to_i = self.balls[i].position - self.balls[j].position;
+                let center_distance = j_to_i.magnitude();
+                let distance = center_distance - (self.balls[i].radius + self.balls[j].radius);
+                if distance < 0f32 {
+                    let j_to_i = j_to_i / center_distance;
+                    self.balls[i].position += j_to_i * distance * 0.5f32;
+                    self.balls[j].position -= j_to_i * distance * 0.5f32;
+                }
+            }
+        }
 
         for ball in &mut self.balls {
-            ball.position.x = ball.position.x.clamp(self.bounds.left_bound() + ball.radius, self.bounds.right_bound() - ball.radius);
-            ball.position.y = ball.position.y.clamp(self.bounds.bottom_bound() + ball.radius, self.bounds.top_bound() - ball.radius);
+            if ball.position.y - ball.radius < self.bounds.bottom_bound() {
+                ball.mirror(Line { point: Vector2::new(0f32, self.bounds.bottom_bound() + ball.radius), dir: Vector2::new(1f32, 0f32) });
+            }
+            if ball.position.y + ball.radius > self.bounds.top_bound() {
+                ball.mirror(Line { point: Vector2::new(0f32, self.bounds.top_bound() - ball.radius), dir: Vector2::new(1f32, 0f32) });
+            }
+            if ball.position.x - ball.radius < self.bounds.left_bound() {
+                ball.mirror(Line { point: Vector2::new(self.bounds.left_bound() + ball.radius, 0f32), dir: Vector2::new(0f32, 1f32) });
+            }
+            if ball.position.x + ball.radius > self.bounds.right_bound() {
+                ball.mirror(Line { point: Vector2::new(self.bounds.right_bound() - ball.radius, 0f32), dir: Vector2::new(0f32, 1f32) });
+            }
+        }
+
+        for ball in &mut self.balls {
+            match self.integration_type {
+                IntegrationType::Euler => {
+                    ball.velocity += gravity * delta_time;
+                    ball.position += ball.velocity * delta_time;
+                },
+                IntegrationType::Verlet => {
+                    let displacement = ball.position - ball.position_old;
+                    ball.velocity = displacement * delta_time;
+                    ball.position_old = ball.position;
+                    ball.position += displacement + ball.acceleration * delta_time * delta_time;
+                },
+            }
+            ball.acceleration = Vector2::new(0f32, 0f32);
         }
 
         let instance_data = self.balls.iter().map(Ball::to_instance).collect::<Vec<_>>();
@@ -485,12 +553,11 @@ impl State {
         if let Some(pos) = self.cursor_pos {
             match (button, state.is_pressed()) {
                 (MouseButton::Left, true) => {
-                    self.balls.push(Ball {
-                        position: self.bounds.window_to_world(pos.x, pos.y),
-                        velocity: Vector2::new(0f32, 0f32),
-                        color: Point3::new(1f32, 1f32, 1f32),
-                        radius: 1f32
-                    });
+                    self.balls.push(Ball::new(
+                        self.bounds.window_to_world(pos.x, pos.y),
+                        Point3::new(1f32, 1f32, 1f32),
+                        1f32
+                    ));
                 }
                 (MouseButton::Left, false) => {}
                 _ => {}
@@ -589,11 +656,17 @@ impl State {
                 .vscroll(true)
                 .default_open(false)
                 .show(self.egui_renderer.context(), |ui| {
-                    ui.label("Label!");
 
-                    if ui.button("Button!").clicked() {
-                        println!("boom!")
-                    }
+                    let _ = ui.checkbox(&mut self.use_gravity, "Use Gravity");
+                    
+                    egui::ComboBox::from_label("Integration Type")
+                    .selected_text(format!("{:?}", self.integration_type))
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut self.integration_type, IntegrationType::Euler, "Euler");
+                        ui.selectable_value(&mut self.integration_type, IntegrationType::Verlet, "Verlet");
+                    });
+                    
+                    ui.separator();
 
                     ui.label(format!("Frame time: {:.0} ms", self.display_delta_time * 1000f64));
                     ui.label(format!("FPS: {:.0}", 1f64 / self.display_delta_time));
