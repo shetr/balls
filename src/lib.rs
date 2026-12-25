@@ -65,7 +65,7 @@ impl Bounds {
         Bounds {
             width_pixels: width as f32,
             height_pixels: height as f32,
-            world_scale: 100f32,
+            world_scale: 50f32,
         }
     }
 
@@ -248,6 +248,7 @@ pub struct State {
     bounds: Bounds,
     integration_type: IntegrationType,
     use_gravity: bool,
+    apply_force: bool,
 }
 
 impl State {
@@ -476,6 +477,7 @@ impl State {
             bounds,
             integration_type: IntegrationType::Verlet,
             use_gravity: true,
+            apply_force: false,
         })
     }
 
@@ -492,11 +494,20 @@ impl State {
     fn update(&mut self) {
         let delta_time = self.delta_time as f32;
 
-        let gravity = Vector2::new(0f32, -10f32);
-
         if self.use_gravity {
+            let gravity = Vector2::new(0f32, -10f32);
+
             for ball in &mut self.balls {
                 ball.acceleration += gravity;
+            }
+        }
+
+        if self.apply_force && let Some(cursor_pos) = self.cursor_pos {
+            let force_size = 20f32;
+
+            let force_pos = self.bounds.window_to_world(cursor_pos.x, cursor_pos.y);
+            for ball in &mut self.balls {
+                ball.acceleration += force_size * (force_pos - ball.position).normalize();
             }
         }
 
@@ -531,7 +542,7 @@ impl State {
         for ball in &mut self.balls {
             match self.integration_type {
                 IntegrationType::Euler => {
-                    ball.velocity += gravity * delta_time;
+                    ball.velocity += ball.acceleration * delta_time;
                     ball.position += ball.velocity * delta_time;
                 },
                 IntegrationType::Verlet => {
@@ -556,10 +567,16 @@ impl State {
                     self.balls.push(Ball::new(
                         self.bounds.window_to_world(pos.x, pos.y),
                         Point3::new(1f32, 1f32, 1f32),
-                        0.1f32
+                        0.2f32
                     ));
                 }
                 (MouseButton::Left, false) => {}
+                (MouseButton::Right, true) => {
+                    self.apply_force = true;
+                }
+                (MouseButton::Right, false) => {
+                    self.apply_force = false;
+                }
                 _ => {}
             }
         }
