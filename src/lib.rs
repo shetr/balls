@@ -65,7 +65,7 @@ impl Bounds {
         Bounds {
             width_pixels: width as f32,
             height_pixels: height as f32,
-            world_scale: 10f32,
+            world_scale: 100f32,
         }
     }
 
@@ -556,7 +556,7 @@ impl State {
                     self.balls.push(Ball::new(
                         self.bounds.window_to_world(pos.x, pos.y),
                         Point3::new(1f32, 1f32, 1f32),
-                        1f32
+                        0.1f32
                     ));
                 }
                 (MouseButton::Left, false) => {}
@@ -619,9 +619,9 @@ impl State {
                     resolve_target: None,
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Clear(wgpu::Color {
-                            r: 0.1,
-                            g: 0.2,
-                            b: 0.3,
+                            r: 0.0,
+                            g: 0.0,
+                            b: 0.0,
                             a: 1.0,
                         }),
                         store: wgpu::StoreOp::Store,
