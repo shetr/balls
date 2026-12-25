@@ -750,9 +750,24 @@ impl ApplicationHandler<State> for App {
                 app_state.cursor_pos = Some(position);
             }
             WindowEvent::MouseInput { state, button, .. } => {
-                //if !egui_response.consumed {
-                app_state.handle_mouse(event_loop, button, state);
-                //}
+                // Work around egui 0.38 `is_pointer_over_egui()` / `egui_response.consumed`
+                // returning `true` over `Order::Background` when using `begin_pass`/`end_pass`.
+                let over_egui_window = app_state
+                    .cursor_pos
+                    .map(|pos| {
+                        let ppp = egui_context.pixels_per_point();
+                        let egui_pos = egui::pos2(pos.x as f32 / ppp, pos.y as f32 / ppp);
+                        egui_context
+                            .layer_id_at(egui_pos)
+                            .is_some_and(|layer| layer.order != egui::Order::Background)
+                    })
+                    .unwrap_or(false);
+
+                let egui_owns_click = over_egui_window || egui_context.egui_is_using_pointer();
+
+                if !egui_owns_click {
+                    app_state.handle_mouse(event_loop, button, state);
+                }
             },
             WindowEvent::KeyboardInput {
                 event:
