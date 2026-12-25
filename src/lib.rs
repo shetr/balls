@@ -47,6 +47,14 @@ impl Geometry {
 #[repr(C)]
 #[derive(Debug, Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Bounds {
+    width_pixels: f32,
+    height_pixels: f32,
+    world_scale: f32,
+}
+
+#[repr(C)]
+#[derive(Debug, Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct BoundsRaw {
     width: f32,
     height: f32,
 }
@@ -54,34 +62,45 @@ pub struct Bounds {
 impl Bounds {
     fn from_window_size(width: u32, height: u32) -> Bounds {
         Bounds {
-            width: width as f32,
-            height: height as f32,
+            width_pixels: width as f32,
+            height_pixels: height as f32,
+            world_scale: 10f32,
         }
     }
 
+    fn to_bounds_raw(&self) -> BoundsRaw {
+        BoundsRaw { width: self.width(), height: self.height() }
+    }
+
+    fn width(&self) -> f32 {
+        return self.width_pixels / self.world_scale;
+    }
+
+    fn height(&self) -> f32 {
+        return self.height_pixels / self.world_scale;
+    }
+
     fn window_to_world(&self, window_x: f64, window_y: f64) -> Vector2<f32> {
-        let half_width = self.width / 2f32;
-        let half_height = self.height / 2f32;
         Vector2 { 
-            x: window_x as f32 - half_width, 
-            y: half_height - window_y as f32,
+            x: (window_x as f32 - self.width_pixels / 2f32) / self.world_scale, 
+            y: (self.height_pixels / 2f32 - window_y as f32) / self.world_scale,
         }
     }
 
     fn left_bound(&self) -> f32 {
-        -self.width / 2f32
+        -self.width() / 2f32
     }
 
     fn right_bound(&self) -> f32 {
-        self.width / 2f32
+        self.width() / 2f32
     }
 
     fn top_bound(&self) -> f32 {
-        self.height / 2f32
+        self.height() / 2f32
     }
 
     fn bottom_bound(&self) -> f32 {
-        -self.height / 2f32
+        -self.height() / 2f32
     }
 }
 
@@ -266,7 +285,7 @@ impl State {
         let bounds_buffer = device.create_buffer_init(
             &wgpu::util::BufferInitDescriptor {
                 label: Some("Bounds Buffer"),
-                contents: bytemuck::cast_slice(&[bounds]),
+                contents: bytemuck::cast_slice(&[bounds.to_bounds_raw()]),
                 usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             }
         );
@@ -358,21 +377,21 @@ impl State {
         let mut balls: Vec<Ball> = Vec::new();
         balls.push(Ball {
             position: Vector2::new(0f32, 0f32),
-            velocity: Vector2::new(0f32, -100f32),
-            color: Point3::new(1f32, 1f32, 1f32),
-            radius: 10f32
-        });
-        balls.push(Ball {
-            position: Vector2::new(50f32, 0f32),
             velocity: Vector2::new(0f32, 0f32),
             color: Point3::new(1f32, 1f32, 1f32),
-            radius: 10f32
+            radius: 1f32
         });
         balls.push(Ball {
-            position: Vector2::new(-50f32, 0f32),
+            position: Vector2::new(10f32, 0f32),
             velocity: Vector2::new(0f32, 0f32),
             color: Point3::new(1f32, 1f32, 1f32),
-            radius: 10f32
+            radius: 1f32
+        });
+        balls.push(Ball {
+            position: Vector2::new(-10f32, 0f32),
+            velocity: Vector2::new(0f32, 0f32),
+            color: Point3::new(1f32, 1f32, 1f32),
+            radius: 1f32
         });
 
         let circle_geometry = gen_circle_geometry(30);
@@ -459,7 +478,7 @@ impl State {
 
         let instance_data = self.balls.iter().map(Ball::to_instance).collect::<Vec<_>>();
         self.queue.write_buffer(&self.instance_buffer, 0, bytemuck::cast_slice(&instance_data));
-        self.queue.write_buffer(&self.bounds_buffer, 0, bytemuck::cast_slice(&[self.bounds]));
+        self.queue.write_buffer(&self.bounds_buffer, 0, bytemuck::cast_slice(&[self.bounds.to_bounds_raw()]));
     }
 
     fn handle_mouse(&mut self, _event_loop: &ActiveEventLoop, button: MouseButton, state: ElementState) {
@@ -470,7 +489,7 @@ impl State {
                         position: self.bounds.window_to_world(pos.x, pos.y),
                         velocity: Vector2::new(0f32, 0f32),
                         color: Point3::new(1f32, 1f32, 1f32),
-                        radius: 10f32
+                        radius: 1f32
                     });
                 }
                 (MouseButton::Left, false) => {}
@@ -698,7 +717,8 @@ impl ApplicationHandler<State> for App {
         };
 
         // let egui render to process the event first
-        app_state.egui_renderer.handle_input(&app_state.window, &event);
+        let egui_response = app_state.egui_renderer.handle_input(&app_state.window, &event);
+        let egui_context = app_state.egui_renderer.context();
 
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
@@ -730,7 +750,9 @@ impl ApplicationHandler<State> for App {
                 app_state.cursor_pos = Some(position);
             }
             WindowEvent::MouseInput { state, button, .. } => {
+                //if !egui_response.consumed {
                 app_state.handle_mouse(event_loop, button, state);
+                //}
             },
             WindowEvent::KeyboardInput {
                 event:
@@ -740,7 +762,12 @@ impl ApplicationHandler<State> for App {
                         ..
                     },
                 ..
-            } => app_state.handle_key(event_loop, code, key_state.is_pressed()),
+            } => {
+                if egui_response.consumed || egui_context.egui_wants_keyboard_input() {
+                    return;
+                }
+                app_state.handle_key(event_loop, code, key_state.is_pressed());
+            } 
             _ => {}
         }
     }
