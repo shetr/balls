@@ -136,6 +136,7 @@ pub struct Ball {
     acceleration: Vector2<f32>,
     color: Point3<f32>,
     radius: f32,
+    density: f32,
 }
 
 pub struct Line {
@@ -162,7 +163,16 @@ impl Ball {
             acceleration: Vector2::new(0f32, 0f32),
             color,
             radius,
+            density: 1f32,
         }
+    }
+
+    fn area(&self) -> f32 {
+        self.radius * std::f32::consts::PI * std::f32::consts::PI
+    }
+
+    fn weight(&self) -> f32 {
+        self.density * self.area()
     }
 
     fn to_instance(&self) -> BallInstance {
@@ -511,15 +521,21 @@ impl State {
             }
         }
 
+        let response_coef = 0.75f32;
         for i in 0..self.balls.len() {
             for j in 0..i {
-                let j_to_i = self.balls[i].position - self.balls[j].position;
-                let center_distance = j_to_i.magnitude();
-                let distance = center_distance - (self.balls[i].radius + self.balls[j].radius);
+                let v = self.balls[i].position - self.balls[j].position;
+                let center_distance = v.magnitude();
+                let min_distance = self.balls[i].radius + self.balls[j].radius;
+                let distance = center_distance - min_distance;
                 if distance < 0f32 {
-                    let j_to_i = j_to_i / center_distance;
-                    self.balls[i].position += j_to_i * distance * 0.5f32;
-                    self.balls[j].position -= j_to_i * distance * 0.5f32;
+                    let n = v / center_distance;
+                    let mass_ratio_i = self.balls[i].weight() / (self.balls[i].weight() + self.balls[j].weight());
+                    let mass_ratio_j = self.balls[j].weight() / (self.balls[i].weight() + self.balls[j].weight());
+                    let delta = 0.5f32 * response_coef * distance;
+
+                    self.balls[i].position -= n * (mass_ratio_j * delta);
+                    self.balls[j].position += n * (mass_ratio_i * delta);
                 }
             }
         }
