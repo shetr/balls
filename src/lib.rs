@@ -183,10 +183,17 @@ impl Ball {
         }
     }
 
-    fn mirror(&mut self, line: Line) {
+    fn mirror(&mut self, line: Line, response_coef: f32) {
         self.position = line.mirror(self.position);
         self.position_old = line.mirror(self.position_old);
-        self.velocity = Line { point: Vector2 { x: 0f32, y: 0f32 }, dir: line.dir }.mirror(self.velocity);
+
+        let normal = Vector2::new(-line.dir.y, line.dir.x);
+        let sign = if normal.dot(self.velocity) > 0.0 { -1f32 } else { 1f32 };
+        let normal = normal * sign;
+
+        let normal_velocity = self.velocity.dot(normal) * normal;
+        let tangent_velocity = self.velocity - normal_velocity;
+        self.velocity = tangent_velocity - response_coef * normal_velocity;
     }
 
 }
@@ -549,18 +556,21 @@ impl State {
                 let distance = center_distance - min_distance;
                 if distance < 0f32 {
                     let n = v / center_distance;
-                    let mass_ratio_i = self.balls[i].weight() / (self.balls[i].weight() + self.balls[j].weight());
-                    let mass_ratio_j = self.balls[j].weight() / (self.balls[i].weight() + self.balls[j].weight());
-                    let delta = 0.5f32 * self.response_coef * distance;
-
-                    self.balls[i].position -= n * (mass_ratio_j * delta);
-                    self.balls[j].position += n * (mass_ratio_i * delta);
+                    let weight_sum = self.balls[i].weight() + self.balls[j].weight();
 
                     match self.integration_type {
                         IntegrationType::Euler => {
-                            
+                            //self.balls[i].velocity = (self.balls[i].velocity * self.balls[i].weight()) / weight_sum;
+
                         },
                         IntegrationType::Verlet => {
+                            let mass_ratio_i = self.balls[i].weight() / weight_sum;
+                            let mass_ratio_j = self.balls[j].weight() / weight_sum;
+                            let delta = 0.5f32 * self.response_coef * distance;
+
+                            self.balls[i].position -= n * (mass_ratio_j * delta);
+                            self.balls[j].position += n * (mass_ratio_i * delta);
+
                             self.balls[i].velocity = (self.balls[i].position - self.balls[i].position_old) / delta_time;
                             self.balls[j].velocity = (self.balls[j].position - self.balls[j].position_old) / delta_time;
                         },
@@ -571,16 +581,16 @@ impl State {
 
         for ball in &mut self.balls {
             if ball.position.y - ball.radius < self.bounds.bottom_bound() {
-                ball.mirror(Line { point: Vector2::new(0f32, self.bounds.bottom_bound() + ball.radius), dir: Vector2::new(1f32, 0f32) });
+                ball.mirror(Line { point: Vector2::new(0f32, self.bounds.bottom_bound() + ball.radius), dir: Vector2::new(1f32, 0f32) }, self.response_coef);
             }
             if ball.position.y + ball.radius > self.bounds.top_bound() {
-                ball.mirror(Line { point: Vector2::new(0f32, self.bounds.top_bound() - ball.radius), dir: Vector2::new(1f32, 0f32) });
+                ball.mirror(Line { point: Vector2::new(0f32, self.bounds.top_bound() - ball.radius), dir: Vector2::new(1f32, 0f32) }, self.response_coef);
             }
             if ball.position.x - ball.radius < self.bounds.left_bound() {
-                ball.mirror(Line { point: Vector2::new(self.bounds.left_bound() + ball.radius, 0f32), dir: Vector2::new(0f32, 1f32) });
+                ball.mirror(Line { point: Vector2::new(self.bounds.left_bound() + ball.radius, 0f32), dir: Vector2::new(0f32, 1f32) }, self.response_coef);
             }
             if ball.position.x + ball.radius > self.bounds.right_bound() {
-                ball.mirror(Line { point: Vector2::new(self.bounds.right_bound() - ball.radius, 0f32), dir: Vector2::new(0f32, 1f32) });
+                ball.mirror(Line { point: Vector2::new(self.bounds.right_bound() - ball.radius, 0f32), dir: Vector2::new(0f32, 1f32) }, self.response_coef);
             }
         }
 
