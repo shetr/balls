@@ -145,12 +145,12 @@ pub struct Line {
 }
 
 impl Line {
-    fn mirror(&self, point: Vector2<f32>) -> Vector2<f32> {
+    fn mirror(&self, point: Vector2<f32>, scale: f32) -> Vector2<f32> {
         let relative = point - self.point;
         let dir = self.dir.normalize();
         let projected = relative.dot(dir) * dir;
         let rejected = relative - projected;
-        return point - 2f32 * rejected;
+        return point - (1f32 + scale) * rejected;
     }
 }
 
@@ -184,9 +184,6 @@ impl Ball {
     }
 
     fn mirror(&mut self, line: Line, response_coef: f32) {
-        self.position = line.mirror(self.position);
-        self.position_old = line.mirror(self.position_old);
-
         let normal = Vector2::new(-line.dir.y, line.dir.x);
         let sign = if normal.dot(self.velocity) > 0.0 { -1f32 } else { 1f32 };
         let normal = normal * sign;
@@ -194,6 +191,9 @@ impl Ball {
         let normal_velocity = self.velocity.dot(normal) * normal;
         let tangent_velocity = self.velocity - normal_velocity;
         self.velocity = tangent_velocity - response_coef * normal_velocity;
+
+        self.position = line.mirror(self.position, response_coef);
+        self.position_old = line.mirror(self.position_old, response_coef);
     }
 
 }
