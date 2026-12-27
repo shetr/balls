@@ -186,6 +186,7 @@ impl Ball {
     fn mirror(&mut self, line: Line) {
         self.position = line.mirror(self.position);
         self.position_old = line.mirror(self.position_old);
+        self.velocity = Line { point: Vector2 { x: 0f32, y: 0f32 }, dir: line.dir }.mirror(self.velocity);
     }
 
 }
@@ -259,6 +260,7 @@ pub struct State {
     integration_type: IntegrationType,
     use_gravity: bool,
     apply_force: bool,
+    response_coef: f32,
 }
 
 impl State {
@@ -488,6 +490,7 @@ impl State {
             integration_type: IntegrationType::Verlet,
             use_gravity: true,
             apply_force: false,
+            response_coef: 0.75f32,
         })
     }
 
@@ -521,7 +524,23 @@ impl State {
             }
         }
 
-        let response_coef = 0.75f32;
+        for ball in &mut self.balls {
+            match self.integration_type {
+                IntegrationType::Euler => {
+                    ball.velocity += ball.acceleration * delta_time;
+                    ball.position_old = ball.position;
+                    ball.position += ball.velocity * delta_time;
+                },
+                IntegrationType::Verlet => {
+                    let displacement = ball.position - ball.position_old;
+                    ball.velocity = displacement / delta_time;
+                    ball.position_old = ball.position;
+                    ball.position += displacement + ball.acceleration * delta_time * delta_time;
+                },
+            }
+            ball.acceleration = Vector2::new(0f32, 0f32);
+        }
+
         for i in 0..self.balls.len() {
             for j in 0..i {
                 let v = self.balls[i].position - self.balls[j].position;
@@ -532,10 +551,20 @@ impl State {
                     let n = v / center_distance;
                     let mass_ratio_i = self.balls[i].weight() / (self.balls[i].weight() + self.balls[j].weight());
                     let mass_ratio_j = self.balls[j].weight() / (self.balls[i].weight() + self.balls[j].weight());
-                    let delta = 0.5f32 * response_coef * distance;
+                    let delta = 0.5f32 * self.response_coef * distance;
 
                     self.balls[i].position -= n * (mass_ratio_j * delta);
                     self.balls[j].position += n * (mass_ratio_i * delta);
+
+                    match self.integration_type {
+                        IntegrationType::Euler => {
+                            
+                        },
+                        IntegrationType::Verlet => {
+                            self.balls[i].velocity = (self.balls[i].position - self.balls[i].position_old) / delta_time;
+                            self.balls[j].velocity = (self.balls[j].position - self.balls[j].position_old) / delta_time;
+                        },
+                    }
                 }
             }
         }
@@ -553,22 +582,6 @@ impl State {
             if ball.position.x + ball.radius > self.bounds.right_bound() {
                 ball.mirror(Line { point: Vector2::new(self.bounds.right_bound() - ball.radius, 0f32), dir: Vector2::new(0f32, 1f32) });
             }
-        }
-
-        for ball in &mut self.balls {
-            match self.integration_type {
-                IntegrationType::Euler => {
-                    ball.velocity += ball.acceleration * delta_time;
-                    ball.position += ball.velocity * delta_time;
-                },
-                IntegrationType::Verlet => {
-                    let displacement = ball.position - ball.position_old;
-                    ball.velocity = displacement * delta_time;
-                    ball.position_old = ball.position;
-                    ball.position += displacement + ball.acceleration * delta_time * delta_time;
-                },
-            }
-            ball.acceleration = Vector2::new(0f32, 0f32);
         }
 
         let instance_data = self.balls.iter().map(Ball::to_instance).collect::<Vec<_>>();
@@ -691,6 +704,8 @@ impl State {
                 .show(self.egui_renderer.context(), |ui| {
 
                     let _ = ui.checkbox(&mut self.use_gravity, "Use Gravity");
+
+                    let _ = ui.add(egui::Slider::new(&mut self.response_coef, 0.0..=1.0).text("Response Coef."));
                     
                     egui::ComboBox::from_label("Integration Type")
                     .selected_text(format!("{:?}", self.integration_type))
