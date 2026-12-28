@@ -1,6 +1,13 @@
 mod egui_tools;
+mod simulation;
+mod ball;
 
+use crate::ball::Ball;
+use crate::ball::BallInstance;
 use crate::egui_tools::EguiRenderer;
+use crate::simulation::Bounds;
+use crate::simulation::IntegrationType;
+use crate::simulation::Simulation;
 use std::{iter, sync::Arc};
 
 use cgmath::InnerSpace;
@@ -8,7 +15,6 @@ use cgmath::Vector2;
 use cgmath::Point3;
 use egui_wgpu::wgpu::util::DeviceExt;
 use egui_wgpu::{wgpu};
-use winit::dpi::PhysicalPosition;
 use winit::{
     application::ApplicationHandler,
     event::*,
@@ -45,66 +51,6 @@ impl Geometry {
     }
 }
 
-#[repr(C)]
-#[derive(Debug, Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
-pub struct Bounds {
-    width_pixels: f32,
-    height_pixels: f32,
-    world_scale: f32,
-}
-
-#[repr(C)]
-#[derive(Debug, Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
-pub struct BoundsRaw {
-    width: f32,
-    height: f32,
-}
-
-impl Bounds {
-    fn from_window_size(width: u32, height: u32) -> Bounds {
-        Bounds {
-            width_pixels: width as f32,
-            height_pixels: height as f32,
-            world_scale: 50f32,
-        }
-    }
-
-    fn to_bounds_raw(&self) -> BoundsRaw {
-        BoundsRaw { width: self.width(), height: self.height() }
-    }
-
-    fn width(&self) -> f32 {
-        return self.width_pixels / self.world_scale;
-    }
-
-    fn height(&self) -> f32 {
-        return self.height_pixels / self.world_scale;
-    }
-
-    fn window_to_world(&self, window_x: f64, window_y: f64) -> Vector2<f32> {
-        Vector2 { 
-            x: (window_x as f32 - self.width_pixels / 2f32) / self.world_scale, 
-            y: (self.height_pixels / 2f32 - window_y as f32) / self.world_scale,
-        }
-    }
-
-    fn left_bound(&self) -> f32 {
-        -self.width() / 2f32
-    }
-
-    fn right_bound(&self) -> f32 {
-        self.width() / 2f32
-    }
-
-    fn top_bound(&self) -> f32 {
-        self.height() / 2f32
-    }
-
-    fn bottom_bound(&self) -> f32 {
-        -self.height() / 2f32
-    }
-}
-
 fn gen_circle_geometry(num_segments: usize) -> Geometry {
     let num_segments = num_segments.max(3);
     let vertex_count = num_segments + 1;
@@ -129,115 +75,6 @@ fn gen_circle_geometry(num_segments: usize) -> Geometry {
     Geometry { verticies, indicies }
 }
 
-pub struct Ball {
-    position: Vector2<f32>,
-    position_old: Vector2<f32>,
-    velocity: Vector2<f32>,
-    acceleration: Vector2<f32>,
-    color: Point3<f32>,
-    radius: f32,
-    density: f32,
-}
-
-pub struct Line {
-    point: Vector2<f32>,
-    dir: Vector2<f32>,
-}
-
-impl Line {
-    fn mirror(&self, point: Vector2<f32>, scale: f32) -> Vector2<f32> {
-        let relative = point - self.point;
-        let dir = self.dir.normalize();
-        let projected = relative.dot(dir) * dir;
-        let rejected = relative - projected;
-        return point - (1f32 + scale) * rejected;
-    }
-}
-
-impl Ball {
-    fn new(position: Vector2<f32>, color: Point3<f32>, radius: f32) -> Ball {
-        Ball {
-            position,
-            position_old: position,
-            velocity: Vector2::new(0f32, 0f32),
-            acceleration: Vector2::new(0f32, 0f32),
-            color,
-            radius,
-            density: 1f32,
-        }
-    }
-
-    fn area(&self) -> f32 {
-        self.radius * std::f32::consts::PI * std::f32::consts::PI
-    }
-
-    fn weight(&self) -> f32 {
-        self.density * self.area()
-    }
-
-    fn to_instance(&self) -> BallInstance {
-        BallInstance {
-            position: [self.position.x, self.position.y],
-            color: [self.color.x, self.color.y, self.color.z],
-            size: self.radius,
-        }
-    }
-
-    fn mirror(&mut self, line: Line, response_coef: f32) {
-        let normal = Vector2::new(-line.dir.y, line.dir.x);
-        let sign = if normal.dot(self.velocity) > 0.0 { -1f32 } else { 1f32 };
-        let normal = normal * sign;
-
-        let normal_velocity = self.velocity.dot(normal) * normal;
-        let tangent_velocity = self.velocity - normal_velocity;
-        self.velocity = tangent_velocity - response_coef * normal_velocity;
-
-        self.position = line.mirror(self.position, response_coef);
-        self.position_old = line.mirror(self.position_old, response_coef);
-    }
-
-}
-
-#[repr(C)]
-#[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
-struct BallInstance {
-    position: [f32; 2],
-    color: [f32; 3],
-    size: f32,
-}
-
-impl BallInstance {
-    fn desc() -> wgpu::VertexBufferLayout<'static> {
-        use std::mem;
-        wgpu::VertexBufferLayout {
-            array_stride: mem::size_of::<BallInstance>() as wgpu::BufferAddress,
-            step_mode: wgpu::VertexStepMode::Instance,
-            attributes: &[
-                wgpu::VertexAttribute {
-                    offset: 0,
-                    shader_location: 1,
-                    format: wgpu::VertexFormat::Float32x2,
-                },
-                wgpu::VertexAttribute {
-                    offset: mem::size_of::<[f32; 2]>() as wgpu::BufferAddress,
-                    shader_location: 2,
-                    format: wgpu::VertexFormat::Float32x3,
-                },
-                wgpu::VertexAttribute {
-                    offset: mem::size_of::<[f32; 5]>() as wgpu::BufferAddress,
-                    shader_location: 3,
-                    format: wgpu::VertexFormat::Float32,
-                },
-            ],
-        }
-    }
-}
-
-#[derive(PartialEq, Clone, Copy, Debug)]
-pub enum IntegrationType {
-    Euler,
-    Verlet
-}
 
 pub struct State {
     surface: wgpu::Surface<'static>,
@@ -254,20 +91,9 @@ pub struct State {
     bounds_bind_group: wgpu::BindGroup,
     num_indices: u32,
     window: Arc<Window>,
-    cursor_pos: Option<PhysicalPosition<f64>>,
     scale_factor: f32,
     egui_renderer: EguiRenderer,
-    last_frame_time: Instant,
-    delta_time: f64,
-    avg_delta_time: f64,
-    display_delta_time: f64,
-    display_delta_time_update: f64,
-    balls: Vec<Ball>,
-    bounds: Bounds,
-    integration_type: IntegrationType,
-    use_gravity: bool,
-    apply_force: bool,
-    response_coef: f32,
+    simulation: Simulation,
 }
 
 impl State {
@@ -338,17 +164,17 @@ impl State {
             color_space: wgpu::SurfaceColorSpace::Auto,
         };
 
+        let simulation = Simulation::new(config.width, config.height);
+
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Shader"),
             source: wgpu::ShaderSource::Wgsl(include_str!("shader.wgsl").into()),
         });
 
-        let bounds = Bounds::from_window_size(config.width, config.height);
-
         let bounds_buffer = device.create_buffer_init(
             &wgpu::util::BufferInitDescriptor {
                 label: Some("Bounds Buffer"),
-                contents: bytemuck::cast_slice(&[bounds.to_bounds_raw()]),
+                contents: bytemuck::cast_slice(&[simulation.bounds.to_bounds_raw()]),
                 usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             }
         );
@@ -436,8 +262,6 @@ impl State {
             // Useful for optimizing shader compilation on Android
             cache: None,
         });
-        
-        let balls: Vec<Ball> = Vec::new();
 
         let circle_geometry = gen_circle_geometry(30);
 
@@ -457,7 +281,7 @@ impl State {
 
         let scale_factor = 1.0;
 
-        let instance_data = balls.iter().map(Ball::to_instance).collect::<Vec<_>>();
+        let instance_data = simulation.balls.iter().map(Ball::to_instance).collect::<Vec<_>>();
         let instance_buffer_capacity = 1000usize;
         let instance_buffer_size = (instance_buffer_capacity * std::mem::size_of::<BallInstance>()) as u64;
 
@@ -484,20 +308,9 @@ impl State {
             bounds_bind_group,
             num_indices,
             window,
-            cursor_pos: None,
             egui_renderer,
             scale_factor,
-            last_frame_time: Instant::now(),
-            delta_time: 1f64 / 60f64,
-            avg_delta_time: 1f64 / 60f64,
-            display_delta_time: 1f64 / 60f64,
-            display_delta_time_update: 0f64,
-            balls,
-            bounds,
-            integration_type: IntegrationType::Verlet,
-            use_gravity: true,
-            apply_force: false,
-            response_coef: 0.75f32,
+            simulation,
         })
     }
 
@@ -507,114 +320,34 @@ impl State {
             self.config.height = height;
             self.surface.configure(&self.device, &self.config);
             self.is_surface_configured = true;
-            self.bounds = Bounds::from_window_size(width, height);
+            self.simulation.bounds = Bounds::from_window_size(width, height);
         }
     }
 
     fn update(&mut self) {
-        let delta_time = self.delta_time as f32;
+        self.simulation.update();
 
-        if self.use_gravity {
-            let gravity = Vector2::new(0f32, -10f32);
-
-            for ball in &mut self.balls {
-                ball.acceleration += gravity;
-            }
-        }
-
-        if self.apply_force && let Some(cursor_pos) = self.cursor_pos {
-            let force_size = 20f32;
-
-            let force_pos = self.bounds.window_to_world(cursor_pos.x, cursor_pos.y);
-            for ball in &mut self.balls {
-                ball.acceleration += force_size * (force_pos - ball.position).normalize();
-            }
-        }
-
-        for ball in &mut self.balls {
-            match self.integration_type {
-                IntegrationType::Euler => {
-                    ball.velocity += ball.acceleration * delta_time;
-                    ball.position_old = ball.position;
-                    ball.position += ball.velocity * delta_time;
-                },
-                IntegrationType::Verlet => {
-                    let displacement = ball.position - ball.position_old;
-                    ball.velocity = displacement / delta_time;
-                    ball.position_old = ball.position;
-                    ball.position += displacement + ball.acceleration * delta_time * delta_time;
-                },
-            }
-            ball.acceleration = Vector2::new(0f32, 0f32);
-        }
-
-        for i in 0..self.balls.len() {
-            for j in 0..i {
-                let v = self.balls[i].position - self.balls[j].position;
-                let center_distance = v.magnitude();
-                let min_distance = self.balls[i].radius + self.balls[j].radius;
-                let distance = center_distance - min_distance;
-                if distance < 0f32 {
-                    let n = v / center_distance;
-                    let weight_sum = self.balls[i].weight() + self.balls[j].weight();
-
-                    match self.integration_type {
-                        IntegrationType::Euler => {
-                            //self.balls[i].velocity = (self.balls[i].velocity * self.balls[i].weight()) / weight_sum;
-
-                        },
-                        IntegrationType::Verlet => {
-                            let mass_ratio_i = self.balls[i].weight() / weight_sum;
-                            let mass_ratio_j = self.balls[j].weight() / weight_sum;
-                            let delta = 0.5f32 * self.response_coef * distance;
-
-                            self.balls[i].position -= n * (mass_ratio_j * delta);
-                            self.balls[j].position += n * (mass_ratio_i * delta);
-
-                            self.balls[i].velocity = (self.balls[i].position - self.balls[i].position_old) / delta_time;
-                            self.balls[j].velocity = (self.balls[j].position - self.balls[j].position_old) / delta_time;
-                        },
-                    }
-                }
-            }
-        }
-
-        for ball in &mut self.balls {
-            if ball.position.y - ball.radius < self.bounds.bottom_bound() {
-                ball.mirror(Line { point: Vector2::new(0f32, self.bounds.bottom_bound() + ball.radius), dir: Vector2::new(1f32, 0f32) }, self.response_coef);
-            }
-            if ball.position.y + ball.radius > self.bounds.top_bound() {
-                ball.mirror(Line { point: Vector2::new(0f32, self.bounds.top_bound() - ball.radius), dir: Vector2::new(1f32, 0f32) }, self.response_coef);
-            }
-            if ball.position.x - ball.radius < self.bounds.left_bound() {
-                ball.mirror(Line { point: Vector2::new(self.bounds.left_bound() + ball.radius, 0f32), dir: Vector2::new(0f32, 1f32) }, self.response_coef);
-            }
-            if ball.position.x + ball.radius > self.bounds.right_bound() {
-                ball.mirror(Line { point: Vector2::new(self.bounds.right_bound() - ball.radius, 0f32), dir: Vector2::new(0f32, 1f32) }, self.response_coef);
-            }
-        }
-
-        let instance_data = self.balls.iter().map(Ball::to_instance).collect::<Vec<_>>();
+        let instance_data = self.simulation.balls.iter().map(Ball::to_instance).collect::<Vec<_>>();
         self.queue.write_buffer(&self.instance_buffer, 0, bytemuck::cast_slice(&instance_data));
-        self.queue.write_buffer(&self.bounds_buffer, 0, bytemuck::cast_slice(&[self.bounds.to_bounds_raw()]));
+        self.queue.write_buffer(&self.bounds_buffer, 0, bytemuck::cast_slice(&[self.simulation.bounds.to_bounds_raw()]));
     }
 
     fn handle_mouse(&mut self, _event_loop: &ActiveEventLoop, button: MouseButton, state: ElementState) {
-        if let Some(pos) = self.cursor_pos {
+        if let Some(pos) = self.simulation.cursor_pos {
             match (button, state.is_pressed()) {
                 (MouseButton::Left, true) => {
-                    self.balls.push(Ball::new(
-                        self.bounds.window_to_world(pos.x, pos.y),
+                    self.simulation.balls.push(Ball::new(
+                        self.simulation.bounds.window_to_world(pos.x, pos.y),
                         Point3::new(1f32, 1f32, 1f32),
                         0.2f32
                     ));
                 }
                 (MouseButton::Left, false) => {}
                 (MouseButton::Right, true) => {
-                    self.apply_force = true;
+                    self.simulation.physics_settings.apply_force = true;
                 }
                 (MouseButton::Right, false) => {
-                    self.apply_force = false;
+                    self.simulation.physics_settings.apply_force = false;
                 }
                 _ => {}
             }
@@ -695,7 +428,7 @@ impl State {
             render_pass.set_vertex_buffer(0, self.vertex_buffer.slice(..));
             render_pass.set_vertex_buffer(1, self.instance_buffer.slice(..));
             render_pass.set_index_buffer(self.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
-            render_pass.draw_indexed(0..self.num_indices, 0, 0..self.balls.len() as _);
+            render_pass.draw_indexed(0..self.num_indices, 0, 0..self.simulation.balls.len() as _);
         }
 
         let screen_descriptor = egui_wgpu::ScreenDescriptor {
@@ -713,21 +446,27 @@ impl State {
                 .default_open(false)
                 .show(self.egui_renderer.context(), |ui| {
 
-                    let _ = ui.checkbox(&mut self.use_gravity, "Use Gravity");
+                    let _ = ui.checkbox(&mut self.simulation.physics_settings.use_gravity, "Use Gravity");
 
-                    let _ = ui.add(egui::Slider::new(&mut self.response_coef, 0.0..=1.0).text("Response Coef."));
+                    let _ = ui.add(egui::Slider::new(&mut self.simulation.physics_settings.response_coef, 0.0..=1.0).text("Response Coef."));
                     
                     egui::ComboBox::from_label("Integration Type")
-                    .selected_text(format!("{:?}", self.integration_type))
+                    .selected_text(format!("{:?}", self.simulation.physics_settings.integration_type))
                     .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut self.integration_type, IntegrationType::Euler, "Euler");
-                        ui.selectable_value(&mut self.integration_type, IntegrationType::Verlet, "Verlet");
+                        ui.selectable_value(&mut self.simulation.physics_settings.integration_type, IntegrationType::Euler, "Euler");
+                        ui.selectable_value(&mut self.simulation.physics_settings.integration_type, IntegrationType::Verlet, "Verlet");
                     });
                     
                     ui.separator();
 
-                    ui.label(format!("Frame time: {:.0} ms", self.display_delta_time * 1000f64));
-                    ui.label(format!("FPS: {:.0}", 1f64 / self.display_delta_time));
+                    ui.add(
+                        egui::Slider::new(&mut self.simulation.iterations_per_frame, 1..=20)
+                            .text("Iterations per Frame")
+                            .step_by(1.0),
+                    );
+
+                    ui.label(format!("Frame time: {:.0} ms", self.simulation.frame_time.display_delta_time * 1000f64));
+                    ui.label(format!("FPS: {:.0}", 1f64 / self.simulation.frame_time.display_delta_time));
 
                     ui.separator();
                     ui.horizontal(|ui| {
@@ -855,17 +594,7 @@ impl ApplicationHandler<State> for App {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(size) => app_state.resize(size.width, size.height),
             WindowEvent::RedrawRequested => {
-                let now = Instant::now();
-                let prev_delta_time = app_state.delta_time;
-                app_state.delta_time = (now - app_state.last_frame_time).as_secs_f64();
-                app_state.avg_delta_time = (app_state.avg_delta_time + prev_delta_time + app_state.delta_time) / 3f64;
-                app_state.last_frame_time = now;
-
-                app_state.display_delta_time_update += app_state.delta_time;
-                if app_state.display_delta_time_update > 0.5f64 {
-                    app_state.display_delta_time = app_state.avg_delta_time;
-                    app_state.display_delta_time_update -= 0.5f64;
-                }
+                app_state.simulation.frame_time.update();
 
                 app_state.update();
                 match app_state.render() {
@@ -878,12 +607,12 @@ impl ApplicationHandler<State> for App {
                 }
             }
             WindowEvent::CursorMoved { position, .. } => {
-                app_state.cursor_pos = Some(position);
+                app_state.simulation.cursor_pos = Some(position);
             }
             WindowEvent::MouseInput { state, button, .. } => {
                 // Work around egui 0.38 `is_pointer_over_egui()` / `egui_response.consumed`
                 // returning `true` over `Order::Background` when using `begin_pass`/`end_pass`.
-                let over_egui_window = app_state
+                let over_egui_window = app_state.simulation
                     .cursor_pos
                     .map(|pos| {
                         let ppp = egui_context.pixels_per_point();
