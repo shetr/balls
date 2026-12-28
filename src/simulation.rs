@@ -16,7 +16,8 @@ pub enum IntegrationType {
 pub struct PhysicsSettings {
     pub integration_type: IntegrationType,
     pub use_gravity: bool,
-    pub apply_force: bool,
+    pub apply_mouse_force: bool,
+    pub mouse_force_size: f32,
     pub response_coef: f32,
 }
 
@@ -126,7 +127,8 @@ impl Simulation {
             physics_settings: PhysicsSettings {
                 integration_type: IntegrationType::Verlet,
                 use_gravity: true,
-                apply_force: false,
+                apply_mouse_force: false,
+                mouse_force_size: 20f32,
                 response_coef: 0.75f32,
             },
             frame_time: FrameTime {
@@ -163,12 +165,10 @@ impl Simulation {
             }
         }
 
-        if self.physics_settings.apply_force && let Some(cursor_pos) = self.cursor_pos {
-            let force_size = 20f32;
-
+        if self.physics_settings.apply_mouse_force && let Some(cursor_pos) = self.cursor_pos {
             let force_pos = self.bounds.window_to_world(cursor_pos.x, cursor_pos.y);
             for ball in &mut self.balls {
-                ball.acceleration += force_size * (force_pos - ball.position).normalize();
+                ball.acceleration += self.physics_settings.mouse_force_size * (force_pos - ball.position).normalize();
             }
         }
     }

@@ -344,10 +344,10 @@ impl State {
                 }
                 (MouseButton::Left, false) => {}
                 (MouseButton::Right, true) => {
-                    self.simulation.physics_settings.apply_force = true;
+                    self.simulation.physics_settings.apply_mouse_force = true;
                 }
                 (MouseButton::Right, false) => {
-                    self.simulation.physics_settings.apply_force = false;
+                    self.simulation.physics_settings.apply_mouse_force = false;
                 }
                 _ => {}
             }
@@ -447,6 +447,8 @@ impl State {
                 .show(self.egui_renderer.context(), |ui| {
 
                     let _ = ui.checkbox(&mut self.simulation.physics_settings.use_gravity, "Use Gravity");
+
+                    let _ = ui.add(egui::Slider::new(&mut self.simulation.physics_settings.mouse_force_size, 1.0..=50.0).text("Mouse Force"));
 
                     let _ = ui.add(egui::Slider::new(&mut self.simulation.physics_settings.response_coef, 0.0..=1.0).text("Response Coef."));
                     
