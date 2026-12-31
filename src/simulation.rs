@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use cgmath::InnerSpace;
+use cgmath::{InnerSpace, MetricSpace};
 use cgmath::{Vector2};
 use winit::dpi::PhysicalPosition;
 
@@ -15,7 +15,8 @@ pub enum IntegrationType {
 
 pub struct PhysicsSettings {
     pub integration_type: IntegrationType,
-    pub use_gravity: bool,
+    pub down_gravity: bool,
+    pub ball_gravity: bool,
     pub apply_mouse_force: bool,
     pub mouse_force_size: f32,
     pub response_coef: f32,
@@ -126,7 +127,8 @@ impl Simulation {
             bounds: Bounds::from_window_size(width, height),
             physics_settings: PhysicsSettings {
                 integration_type: IntegrationType::Verlet,
-                use_gravity: true,
+                down_gravity: true,
+                ball_gravity: false,
                 apply_mouse_force: false,
                 mouse_force_size: 20f32,
                 response_coef: 0.75f32,
@@ -157,7 +159,7 @@ impl Simulation {
     }
 
     fn update_acceleration(&mut self) {
-        if self.physics_settings.use_gravity {
+        if self.physics_settings.down_gravity {
             let gravity = Vector2::new(0f32, -10f32);
 
             for ball in &mut self.balls {
@@ -169,6 +171,22 @@ impl Simulation {
             let force_pos = self.bounds.window_to_world(cursor_pos.x, cursor_pos.y);
             for ball in &mut self.balls {
                 ball.acceleration += self.physics_settings.mouse_force_size * (force_pos - ball.position).normalize();
+            }
+        }
+
+        if self.physics_settings.ball_gravity {
+            let g = 10f32;
+            for i in 0..self.balls.len() {
+                for j in 0..i {
+                    let j_to_i = self.balls[i].position - self.balls[j].position;
+                    let r = j_to_i.magnitude2();
+                    let j_to_i = j_to_i.normalize();
+                    let mi = self.balls[i].weight();
+                    let mj = self.balls[j].weight();
+                    let f = g * mi * mj / r;
+                    self.balls[j].acceleration += f * j_to_i / mj;
+                    self.balls[i].acceleration -= f * j_to_i / mi;
+                }
             }
         }
     }

@@ -446,7 +446,8 @@ impl State {
                 .default_open(false)
                 .show(self.egui_renderer.context(), |ui| {
 
-                    let _ = ui.checkbox(&mut self.simulation.physics_settings.use_gravity, "Use Gravity");
+                    let _ = ui.checkbox(&mut self.simulation.physics_settings.down_gravity, "Down Gravity");
+                    let _ = ui.checkbox(&mut self.simulation.physics_settings.ball_gravity, "Ball Gravity");
 
                     let _ = ui.add(egui::Slider::new(&mut self.simulation.physics_settings.mouse_force_size, 1.0..=50.0).text("Mouse Force"));
 
