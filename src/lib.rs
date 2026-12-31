@@ -341,8 +341,11 @@ impl State {
                         Point3::new(1f32, 1f32, 1f32),
                         0.2f32
                     ));
+                    self.simulation.create_balls = true;
                 }
-                (MouseButton::Left, false) => {}
+                (MouseButton::Left, false) => {
+                    self.simulation.create_balls = false;
+                }
                 (MouseButton::Right, true) => {
                     self.simulation.physics_settings.apply_mouse_force = true;
                 }
@@ -448,6 +451,7 @@ impl State {
 
                     let _ = ui.checkbox(&mut self.simulation.physics_settings.down_gravity, "Down Gravity");
                     let _ = ui.checkbox(&mut self.simulation.physics_settings.ball_gravity, "Ball Gravity");
+                    let _ = ui.checkbox(&mut self.simulation.physics_settings.ball_collisions, "Ball Collisions");
 
                     let _ = ui.add(egui::Slider::new(&mut self.simulation.physics_settings.mouse_force_size, 1.0..=50.0).text("Mouse Force"));
 

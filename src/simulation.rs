@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use cgmath::{InnerSpace, MetricSpace};
+use cgmath::{InnerSpace, MetricSpace, Point3};
 use cgmath::{Vector2};
 use winit::dpi::PhysicalPosition;
 
@@ -17,6 +17,7 @@ pub struct PhysicsSettings {
     pub integration_type: IntegrationType,
     pub down_gravity: bool,
     pub ball_gravity: bool,
+    pub ball_collisions: bool,
     pub apply_mouse_force: bool,
     pub mouse_force_size: f32,
     pub response_coef: f32,
@@ -116,6 +117,7 @@ pub struct Simulation {
     pub physics_settings: PhysicsSettings,
     pub frame_time: FrameTime,
     pub cursor_pos: Option<PhysicalPosition<f64>>,
+    pub create_balls: bool,
     pub iterations_per_frame: u32,
 }
 
@@ -129,6 +131,7 @@ impl Simulation {
                 integration_type: IntegrationType::Verlet,
                 down_gravity: true,
                 ball_gravity: false,
+                ball_collisions: true,
                 apply_mouse_force: false,
                 mouse_force_size: 20f32,
                 response_coef: 0.75f32,
@@ -141,6 +144,7 @@ impl Simulation {
                 display_delta_time_update: 0f64,
             },
             cursor_pos: None,
+            create_balls: false,
             iterations_per_frame: 5,
         }
     }
@@ -150,11 +154,36 @@ impl Simulation {
     }
 
     pub fn update(&mut self) {
+        if self.create_balls {
+            self.create_ball();
+        }
+
         for _ in 0..self.iterations_per_frame {
             self.update_acceleration();
             self.integrate();
-            self.resolve_ball_collisions();
+            if self.physics_settings.ball_collisions {
+                self.resolve_ball_collisions();
+            }
             self.resolve_wall_collisions();
+        }
+    }
+
+    fn create_ball(&mut self) {
+        if let Some(pos) = self.cursor_pos {
+
+            let new_ball = Ball::new(
+                self.bounds.window_to_world(pos.x, pos.y),
+                Point3::new(1f32, 1f32, 1f32),
+                0.2f32
+            );
+
+            for ball in &self.balls {
+                if new_ball.collides(ball) {
+                    return;
+                }
+            }
+
+            self.balls.push(new_ball);
         }
     }
 

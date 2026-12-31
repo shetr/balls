@@ -70,6 +70,14 @@ impl Ball {
         self.position_old = line.mirror(self.position_old, response_coef);
     }
 
+    pub fn collides(&self, other: &Ball) -> bool {
+        let v = self.position - other.position;
+        let center_distance = v.magnitude();
+        let min_distance = self.radius + other.radius;
+        let distance = center_distance - min_distance;
+        return distance < 0f32;
+    }
+
 }
 
 #[repr(C)]
